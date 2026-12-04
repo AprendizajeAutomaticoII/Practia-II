@@ -33,8 +33,8 @@ Las ejecuciones con más entrenamientos (02 y 04) van en la GPU (RTX 4050). Las 
 ### Daniel (GPU)
 - [x] **Lun 23 nov:** montar el repositorio, el README y `02_ruido_niveles.ipynb` ejecutado.
 - [x] **Sáb 28 nov (tarde):** `04_superres_otras.ipynb` ejecutado.
-- [ ] **Lun 30 nov (prácticas AA2):** revisar con Amado el `01` y unificar criterios.
-- [ ] **Mar 1 dic (tarde):** revisar el `03` de Amado, escribir las conclusiones de 02 y 04 y completar este README.
+- [x] **Lun 30 nov (prácticas AA2):** revisar con Amado el `01` y unificar criterios.
+- [x] **Mar 1 dic (tarde):** revisar el `03` de Amado, escribir las conclusiones de 02 y 04 y completar este README.
 - [ ] **Vie 4 dic:** reiniciar y ejecutar todos los notebooks de principio a fin, y preparar el guion de defensa.
 - [ ] **Sáb 5 dic:** entregar (un día antes del plazo).
 
@@ -42,27 +42,6 @@ Las ejecuciones con más entrenamientos (02 y 04) van en la GPU (RTX 4050). Las 
 - [x] **Antes del lun 30 nov:** `01_ruido_basico.ipynb` ejecutado, con la conclusión de que el convolucional es mejor que el denso.
 - [x] **Antes del mar 1 dic:** `03_superres_basico.ipynb` ejecutado (14→28 y 7→28).
 - [ ] **Vie 4 dic:** leer y entender el 02 y el 04 (en la defensa os pueden preguntar por cualquier parte).
-
-## Instrucciones para Amado
-
-Toma como plantilla `02_ruido_niveles.ipynb`: abre el notebook y copia sus celdas. Ya tiene los imports, la carga de MNIST, `anadir_ruido`, `AutoencoderCNN`, `entrenar`, `evaluar` y `mostrar_resultados`.
-
-### `01_ruido_basico.ipynb` (nivel básico de ruido)
-1. Copia las celdas de imports y carga de datos del 02.
-2. Copia `anadir_ruido` y las dos clases de clase: `AutoencoderDenso` (del notebook de clase de autoencoders densos) y `AutoencoderCNN`.
-3. Entrena **los dos** con `sigma = 0.5`: entrada = imagen con ruido, objetivo = original (como en `entrenar` del 02).
-4. Calcula el MSE de test de cada uno con `evaluar` y muestra la figura de 3 filas de cada uno con `mostrar_resultados`.
-5. En una celda Markdown al final, escribe qué modelo da menos MSE. Como referencia, Daniel obtuvo en GPU unos **0.016 con el denso y 0.0107 con el convolucional**; ese es el resultado que justifica usar el convolucional en el resto.
-
-### `03_superres_basico.ipynb` (nivel básico de superresolución)
-1. Mismos imports y carga de datos.
-2. Para reducir el lote dentro del bucle: `images_peq = v2.functional.resize(images, [n, n], antialias=True)` (con n = 14 o 7). Entrada: `images_peq`; objetivo: `images` (28×28).
-3. Modelo convolucional, según la arquitectura de superresolución de **Criterios comunes** (encoder con `stride=1`, `Linear(32·n·n → 64)` y el decoder de clase). Puedes escribir una clase que reciba `n` en el `__init__`, o dos clases, una para 14 y otra para 7.
-4. Para justificar la elección, entrena también un **denso**: `Flatten` → `Linear(n·n → 256)` → `Linear(256 → 128)` → `Linear(128 → 64)` y el mismo decoder denso de clase hasta 784.
-5. Entrena 4 modelos (conv y denso, para 14 y 7) y saca el MSE de test y la figura de 3 filas de cada uno. La fila 2 es la imagen pequeña (pásale `fila2="Entrada 14×14"`).
-6. Termina con una celda Markdown de conclusiones de 3 o 4 frases: qué modelo gana y cuánto peor sale desde 7×7 que desde 14×14.
-
-En CPU, cada entrenamiento de 10 epochs tarda unos minutos. Si te atascas, ejecuta primero con `epochs=2` para comprobar que todo funciona y después lanza las 10.
 
 ## Cómo trabajamos con Git
 
@@ -80,3 +59,58 @@ Sube los notebooks **ya ejecutados**, con las salidas y las figuras visibles. La
 ## Requisitos
 
 `torch`, `torchvision` y `matplotlib`, las mismas librerías que en clase.
+
+## Resultados
+
+Todos los valores son el MSE medio en el conjunto de test, sacados de las salidas de los notebooks.
+
+### Eliminación de ruido
+
+Denso vs convolucional con σ = 0.5 (`01_ruido_basico.ipynb`):
+
+| Modelo | MSE con ruido | MSE autoencoder |
+|---|---|---|
+| Denso | 0.1156 | 0.0160 |
+| Convolucional | 0.1156 | **0.0109** |
+
+Convolucional según el nivel de ruido (`02_ruido_niveles.ipynb`):
+
+| σ | MSE con ruido | MSE autoencoder |
+|---|---|---|
+| 0.1 | 0.0054 | 0.0028 |
+| 0.3 | 0.0466 | 0.0057 |
+| 0.5 | 0.1156 | 0.0107 |
+| 0.7 | 0.1813 | 0.0169 |
+| 1.0 | 0.2524 | 0.0270 |
+
+### Superresolución
+
+Convolucional con todas las resoluciones (`04_superres_otras.ipynb`). La mejora es MSE bilineal / MSE autoencoder, calculada en el notebook con los valores sin redondear:
+
+| Caso | MSE bilineal | MSE autoencoder | Mejora |
+|---|---|---|---|
+| 4→28 | 0.0664 | 0.0153 | 4.3x |
+| 7→28 | 0.0452 | 0.0055 | 8.2x |
+| 10→28 | 0.0306 | 0.0031 | 9.7x |
+| 14→28 | 0.0198 | 0.0023 | 8.8x |
+| 21→28 | 0.0083 | 0.0021 | 4.0x |
+| 7→14 | 0.0180 | 0.0010 | 18.9x |
+| 14→56 | 0.0108 | 0.0013 | 8.1x |
+
+Convolucional vs denso (`03_superres_basico.ipynb`):
+
+| Modelo | Caso | MSE bilineal | MSE autoencoder | Parámetros |
+|---|---|---|---|---|
+| Convolucional | 14→28 | 0.0198 | **0.0023** | 512 961 |
+| Denso | 14→28 | 0.0198 | 0.0082 | 334 416 |
+| Convolucional | 7→28 | 0.0452 | **0.0054** | 211 905 |
+| Denso | 7→28 | 0.0452 | 0.0108 | 296 784 |
+
+### Conclusiones generales
+
+- **El convolucional gana siempre al denso.** Con ruido tiene un 32 % menos de error con menos de la mitad de parámetros. En superresolución desde 7×7 tiene la mitad de error, también con menos parámetros.
+- **Ruido:** el error crece con σ, pero el autoencoder lo reduce mucho. Desde σ = 0.3 lo baja entre 8 y 11 veces; con σ = 0.1 la entrada ya es casi limpia y solo lo reduce a la mitad.
+- **Superresolución:** el autoencoder mejora la ampliación bilineal en todos los casos. Con salida 28×28, la mejora es menor en los extremos (4.3x desde 4×4 y 4.0x desde 21×21) y máxima en el intermedio (9.7x desde 10×10).
+- Más resolución de entrada da menos error, pero de 14×14 a 21×21 apenas mejora (0.0023 → 0.0021) y el modelo duplica sus parámetros.
+
+**Entorno:** el 01 y el 03 se ejecutaron con Python 3.12 en CPU, y el 02 y el 04 con Python 3.11 en GPU (RTX 4050), todos con la semilla 42. Por eso hay pequeñas diferencias en los casos repetidos: σ = 0.5 da 0.0109 en el 01 y 0.0107 en el 02, y 7→28 da 0.0054 en el 03 y 0.0055 en el 04 (14→28 coincide: 0.0023).
