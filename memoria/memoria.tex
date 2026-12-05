@@ -1,0 +1,464 @@
+\documentclass[11pt,a4paper]{article}
+
+% ---------- Paquetes ----------
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[spanish,es-tabla,es-nodecimaldot]{babel}
+\usepackage{lmodern}
+\usepackage[margin=2.3cm]{geometry}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{float}
+\usepackage{caption}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{amsmath}
+\usepackage[hidelinks]{hyperref}
+
+\captionsetup{font=small,labelfont=bf}
+\setlength{\parskip}{0.5em}
+\setlength{\parindent}{0pt}
+
+% ---------- Estilo del código ----------
+\definecolor{fondo}{RGB}{247,247,247}
+\definecolor{comentario}{RGB}{90,120,90}
+\definecolor{clave}{RGB}{20,60,150}
+\definecolor{cadena}{RGB}{160,60,40}
+
+\lstset{
+  language=Python,
+  basicstyle=\ttfamily\small,
+  keywordstyle=\color{clave}\bfseries,
+  commentstyle=\color{comentario}\itshape,
+  stringstyle=\color{cadena},
+  backgroundcolor=\color{fondo},
+  frame=single,
+  rulecolor=\color{black!20},
+  breaklines=true,
+  columns=fullflexible,
+  keepspaces=true,
+  showstringspaces=false,
+  xleftmargin=0.5em,
+  xrightmargin=0.5em,
+  aboveskip=0.8em,
+  belowskip=0.8em,
+  literate=
+    {á}{{\'a}}1 {é}{{\'e}}1 {í}{{\'i}}1 {ó}{{\'o}}1 {ú}{{\'u}}1
+    {Á}{{\'A}}1 {É}{{\'E}}1 {Í}{{\'I}}1 {Ó}{{\'O}}1 {Ú}{{\'U}}1
+    {ñ}{{\~n}}1 {Ñ}{{\~N}}1 {×}{{$\times$}}1 {·}{{$\cdot$}}1
+    {σ}{{$\sigma$}}1 {→}{{$\rightarrow$}}1
+}
+
+% ---------- Portada ----------
+\title{\textbf{Práctica 2: Autoencoders}\\[0.4em]
+  \large Eliminación de ruido y superresolución sobre MNIST\\[0.2em]
+  \large Aprendizaje Automático II}
+\author{Amado Artiles Rodríguez \and Daniel Perdomo Medina}
+\date{}
+
+\begin{document}
+
+\maketitle
+
+\tableofcontents
+
+\newpage
+
+% =====================================================================
+\section{Introducción}
+
+Un \textbf{autoencoder} es una red neuronal formada por dos partes:
+
+\begin{itemize}
+  \item \textbf{Encoder:} comprime la imagen de entrada en un vector de pocas dimensiones, el \emph{espacio latente}. En todos nuestros modelos tiene 64 dimensiones.
+  \item \textbf{Decoder:} reconstruye una imagen a partir de ese vector.
+\end{itemize}
+
+Al obligar a la información a pasar por el cuello de botella de 64 valores, la red aprende lo esencial de un dígito y descarta lo demás. Esto permite usarla para dos tareas, cambiando solo qué imagen se le da de entrada y cuál se le pide de salida:
+
+\begin{itemize}
+  \item \textbf{Eliminación de ruido:} entrada = imagen con ruido gaussiano; objetivo = imagen original.
+  \item \textbf{Superresolución:} entrada = imagen reducida (por ejemplo, $7\times7$); objetivo = imagen original de $28\times28$.
+\end{itemize}
+
+El trabajo está repartido en cuatro notebooks independientes, uno por nivel de cada tarea (Tabla~\ref{tab:notebooks}).
+
+\begin{table}[H]
+\centering
+\begin{tabular}{lll}
+\toprule
+Notebook & Contenido & Nivel \\
+\midrule
+\texttt{01\_ruido\_basico} & Ruido con $\sigma=0.5$: denso frente a convolucional & Básico \\
+\texttt{02\_ruido\_niveles} & Convolucional con $\sigma = 0.1,\ 0.3,\ 0.5,\ 0.7,\ 1.0$ & Avanzado \\
+\texttt{03\_superres\_basico} & $14\times14$ y $7\times7 \rightarrow 28\times28$: convolucional frente a denso & Básico \\
+\texttt{04\_superres\_otras} & Entradas $4, 10, 21$ y salidas $14$ y $56$ & Avanzado \\
+\bottomrule
+\end{tabular}
+\caption{Organización del trabajo.}
+\label{tab:notebooks}
+\end{table}
+
+% =====================================================================
+\section{Metodología común}
+
+Para que los resultados se puedan comparar entre sí, todos los experimentos siguen las mismas reglas:
+
+\begin{itemize}
+  \item \textbf{Datos:} MNIST (60\,000 imágenes de entrenamiento y 10\,000 de test, $28\times28$, en escala de grises), con los píxeles escalados a $[0,1]$.
+  \item \textbf{Entrenamiento:} los hiperparámetros del código de clase, sin cambios: pérdida \texttt{MSELoss}, optimizador Adam con \texttt{lr=0.001}, lotes de 64 imágenes y 10 epochs.
+  \item \textbf{Semilla:} \texttt{torch.manual\_seed(42)} antes de crear cada modelo, para que todos partan de la misma inicialización y la única diferencia entre experimentos sea lo que se está estudiando.
+  \item \textbf{Métrica:} el error cuadrático medio (MSE) en el conjunto de test, entre la salida del autoencoder y la imagen objetivo.
+  \item \textbf{Referencia sin aprendizaje:} para saber si el autoencoder aporta algo, comparamos su MSE con el de una solución trivial: la propia imagen con ruido (en eliminación de ruido) o la imagen pequeña ampliada con interpolación bilineal (en superresolución).
+  \item \textbf{Visualización:} la matriz de 3 filas que pide el enunciado: imágenes originales, entradas (con ruido o reducidas) y salidas del autoencoder, con las 10 primeras imágenes de test.
+\end{itemize}
+
+Las degradaciones (ruido o reducción) se aplican \textbf{lote a lote dentro del bucle de entrenamiento}. Así no hace falta guardar un segundo conjunto de datos y, en el caso del ruido, cada epoch ve un ruido distinto, lo que actúa como aumento de datos. El bucle de entrenamiento es el de clase, cambiando solo la entrada y el objetivo:
+
+\begin{lstlisting}
+for images, _ in train_loader:
+    images = images.to(device)
+    # Cada lote recibe ruido nuevo
+    images_ruido = anadir_ruido(images, sigma)
+
+    optimizer.zero_grad()
+    # Entrada: imagen con ruido
+    reconstruccion = modelo(images_ruido)
+    # Objetivo: imagen original limpia
+    loss = criterion(reconstruccion, images)
+    loss.backward()
+    optimizer.step()
+\end{lstlisting}
+
+\textbf{Entorno.} Los cuatro notebooks se ejecutaron con Python 3.11 en una GPU NVIDIA RTX 4050. Las convoluciones en GPU (cuDNN) no son deterministas, así que al volver a ejecutar puede cambiar la cuarta cifra decimal del MSE aunque la semilla sea la misma.
+
+% =====================================================================
+\section{Eliminación de ruido}
+
+\subsection{Generación del ruido}
+
+A cada píxel se le suma un valor aleatorio de una normal de media 0 y desviación $\sigma$, y el resultado se recorta a $[0,1]$ para que siga siendo una imagen válida (el mismo rango que produce la \texttt{Sigmoid} final del autoencoder):
+
+\[
+x_{\text{ruido}} = \operatorname{clamp}\big(x + \sigma\,\varepsilon,\ 0,\ 1\big), \qquad \varepsilon \sim \mathcal{N}(0, 1)
+\]
+
+\begin{lstlisting}
+def anadir_ruido(images, sigma):
+    # Sumamos ruido gaussiano de media 0 y desviación sigma a cada píxel
+    ruido = sigma * torch.randn_like(images)
+    # Recortamos a [0, 1] para que siga siendo una imagen válida
+    return torch.clamp(images + ruido, 0.0, 1.0)
+\end{lstlisting}
+
+En la evaluación se fija \texttt{torch.manual\_seed(0)} antes de generar el ruido de test, de modo que todos los modelos se evalúan exactamente con las mismas imágenes ruidosas.
+
+\subsection{Elección del modelo: denso frente a convolucional}
+
+El enunciado pide elegir el tipo de autoencoder que dé mejor resultado. Entrenamos los dos modelos de clase, sin cambios, con $\sigma = 0.5$:
+
+\begin{itemize}
+  \item \textbf{Denso:} aplana la imagen (784 valores) y la comprime con capas lineales $784 \rightarrow 256 \rightarrow 128 \rightarrow 64$; el decoder es simétrico ($64 \rightarrow 128 \rightarrow 256 \rightarrow 784$).
+  \item \textbf{Convolucional:} dos convoluciones con \texttt{stride=2} reducen la imagen de $28\times28$ a $14\times14$ y a $7\times7$ (con 16 y 32 canales); una capa lineal lleva el resultado a 64 valores. El decoder hace el camino inverso con \texttt{ConvTranspose2d}.
+\end{itemize}
+
+\begin{lstlisting}
+# Encoder convolucional de clase (eliminación de ruido)
+self.conv1 = nn.Conv2d(1, 16, kernel_size=3, stride=2, padding=1)  # 28×28 → 14×14
+self.conv2 = nn.Conv2d(16, 32, kernel_size=3, stride=2, padding=1) # 14×14 → 7×7
+self.aplanar = nn.Flatten()
+self.fc_encoder = nn.Linear(32 * 7 * 7, 64)                        # latente (64)
+\end{lstlisting}
+
+\begin{table}[H]
+\centering
+\begin{tabular}{lccc}
+\toprule
+Modelo & Parámetros & MSE con ruido & MSE autoencoder \\
+\midrule
+Denso & $\approx 485\,000$ & 0.1156 & 0.0163 \\
+Convolucional & $\approx 212\,000$ & 0.1156 & \textbf{0.0107} \\
+\bottomrule
+\end{tabular}
+\caption{Eliminación de ruido con $\sigma=0.5$ (\texttt{01\_ruido\_basico}). El MSE con ruido es el mismo en los dos porque se evalúan con el mismo ruido de test.}
+\label{tab:ruido_modelos}
+\end{table}
+
+Los dos modelos limpian bien el ruido: el error baja de 0.1156 a 0.0163 con el denso (unas 7 veces menos) y a 0.0107 con el convolucional (más de 10 veces menos). \textbf{El convolucional tiene un 34\,\% menos de error con menos de la mitad de parámetros.} La razón es que las convoluciones trabajan sobre vecindarios de píxeles y aprovechan que los píxeles cercanos están relacionados; el denso, en cambio, aplana la imagen y pierde esa estructura espacial. En las figuras se aprecia: el convolucional da trazos más uniformes y el denso sale más borroso (Figuras~\ref{fig:ruido_denso} y~\ref{fig:ruido_cnn}).
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{figuras/ruido_denso.png}
+\caption{Autoencoder denso con $\sigma=0.5$. Filas: original, con ruido, salida del autoencoder.}
+\label{fig:ruido_denso}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{figuras/ruido_cnn.png}
+\caption{Autoencoder convolucional con $\sigma=0.5$.}
+\label{fig:ruido_cnn}
+\end{figure}
+
+Por este resultado usamos el \textbf{autoencoder convolucional} en el resto de la práctica.
+
+\subsection{Varios niveles de ruido (nivel avanzado)}
+
+Entrenamos un modelo convolucional distinto para cada nivel de ruido, siempre con la misma semilla.
+
+\begin{table}[H]
+\centering
+\begin{tabular}{cccc}
+\toprule
+$\sigma$ & MSE con ruido & MSE autoencoder & Reducción (aprox.) \\
+\midrule
+0.1 & 0.0054 & 0.0028 & $1.9\times$ \\
+0.3 & 0.0466 & 0.0057 & $8.2\times$ \\
+0.5 & 0.1156 & 0.0107 & $10.8\times$ \\
+0.7 & 0.1813 & 0.0170 & $10.7\times$ \\
+1.0 & 0.2524 & 0.0271 & $9.3\times$ \\
+\bottomrule
+\end{tabular}
+\caption{Error según el nivel de ruido (\texttt{02\_ruido\_niveles}). La reducción es el cociente entre las dos columnas de MSE.}
+\label{tab:ruido_niveles}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.62\textwidth]{figuras/ruido_grafica.png}
+\caption{MSE de la imagen con ruido y de la salida del autoencoder según $\sigma$.}
+\label{fig:ruido_grafica}
+\end{figure}
+
+\begin{itemize}
+  \item El error de la salida \textbf{crece con $\sigma$}, pero mucho más despacio que el de la entrada (Figura~\ref{fig:ruido_grafica}): a partir de $\sigma = 0.3$ el autoencoder lo reduce entre 8 y 11 veces. Con $\sigma = 0.1$ la entrada ya está casi limpia y la mejora es menor (el error se reduce más o menos a la mitad).
+  \item Con $\sigma$ pequeño la reconstrucción es casi idéntica a la original (Figura~\ref{fig:ruido_s01}). Con $\sigma = 1.0$ el dígito apenas se distingue en la entrada, pero el autoencoder lo recupera, más borroso; en algún caso lo confunde con un dígito parecido, como el 4 de la quinta columna, que sale como un 9 (Figura~\ref{fig:ruido_s10}).
+  \item La borrosidad tiene dos causas: el espacio latente de 64 dimensiones no puede guardar todos los detalles, y la pérdida MSE favorece \emph{promediar} los píxeles dudosos en lugar de arriesgarse con un trazo nítido.
+\end{itemize}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{figuras/ruido_s01.png}
+\caption{Convolucional con $\sigma=0.1$: la salida es casi idéntica a la original.}
+\label{fig:ruido_s01}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{figuras/ruido_s10.png}
+\caption{Convolucional con $\sigma=1.0$: el dígito apenas se ve en la entrada, pero se recupera.}
+\label{fig:ruido_s10}
+\end{figure}
+
+% =====================================================================
+\section{Superresolución}
+
+\subsection{Reducción de la imagen}
+
+Las imágenes pequeñas se obtienen reduciendo las originales lote a lote. Con \texttt{antialias=True} se suaviza la imagen antes de submuestrear, como cuando se encoge una foto, y evita el efecto escalera:
+
+\begin{lstlisting}
+def reducir(images, n):
+    # Reducimos el lote a n×n
+    return v2.functional.resize(images, [n, n], antialias=True)
+\end{lstlisting}
+
+La referencia sin aprendizaje es volver a ampliar esa imagen pequeña a $28\times28$ con interpolación bilineal, que es lo que haría cualquier programa de edición de imágenes.
+
+\subsection{Adaptación de la arquitectura}
+
+El autoencoder convolucional de clase espera una entrada de $28\times28$, así que hay que modificar el encoder. El cambio clave es usar \texttt{stride=1} en las convoluciones:
+
+\begin{itemize}
+  \item Con el encoder de clase (\texttt{stride=2}), una entrada de $7\times7$ quedaría en $4\times4$ y después en $2\times2$: se perdería casi toda la información antes de llegar al espacio latente.
+  \item Con \texttt{stride=1}, \texttt{kernel\_size=3} y \texttt{padding=1}, la salida de la convolución tiene el mismo tamaño que la entrada:
+  \[
+  n_{\text{salida}} = \left\lfloor \frac{n + 2p - k}{s} \right\rfloor + 1 = \frac{n + 2 - 3}{1} + 1 = n
+  \]
+  La compresión la hace la capa lineal, que pasa de $32 \cdot n \cdot n$ valores a 64.
+\end{itemize}
+
+El \textbf{decoder es el de clase sin cambios}: el espacio latente sigue siendo de 64 valores y la salida sigue siendo de $28\times28$. Cada \texttt{ConvTranspose2d} con \texttt{stride=2} duplica el tamaño:
+\[
+n_{\text{salida}} = (n-1)\,s - 2p + k + \text{output\_padding} = (7-1)\cdot 2 - 2 + 3 + 1 = 14
+\]
+
+\begin{lstlisting}
+class AutoencoderSuperresCNN(nn.Module):
+    def __init__(self, n):
+        super().__init__()
+        # --- ENCODER: stride=1 mantiene el tamaño n×n ---
+        # n×n → n×n (16 canales) → n×n (32 canales)
+        self.conv1 = nn.Conv2d(1, 16, kernel_size=3, stride=1, padding=1)
+        self.conv2 = nn.Conv2d(16, 32, kernel_size=3, stride=1, padding=1)
+        self.aplanar = nn.Flatten()
+        # Espacio latente de 64 valores
+        self.fc_encoder = nn.Linear(32 * n * n, 64)
+
+        # --- DECODER: el de clase, sin cambios ---
+        self.fc_decoder = nn.Linear(64, 32 * 7 * 7)
+        self.desaplanar = nn.Unflatten(dim=1, unflattened_size=(32, 7, 7))
+        # 7×7 → 14×14
+        self.convT1 = nn.ConvTranspose2d(32, 16, kernel_size=3, stride=2,
+                                         padding=1, output_padding=1)
+        # 14×14 → 28×28
+        self.convT2 = nn.ConvTranspose2d(16, 1, kernel_size=3, stride=2,
+                                         padding=1, output_padding=1)
+        self.sigmoid = nn.Sigmoid()
+\end{lstlisting}
+
+Para comparar, también adaptamos el denso de clase cambiando solo su primera capa: \texttt{Linear(n·n → 256)} en lugar de \texttt{Linear(784 → 256)}.
+
+\subsection{Nivel básico: $14\times14$ y $7\times7 \rightarrow 28\times28$}
+
+\begin{table}[H]
+\centering
+\begin{tabular}{llccr}
+\toprule
+Modelo & Entrada & MSE bilineal & MSE autoencoder & Parámetros \\
+\midrule
+Convolucional & $14\times14$ & 0.0198 & \textbf{0.0023} & 512\,961 \\
+Denso & $14\times14$ & 0.0198 & 0.0080 & 334\,416 \\
+Convolucional & $7\times7$ & 0.0452 & \textbf{0.0055} & 211\,905 \\
+Denso & $7\times7$ & 0.0452 & 0.0112 & 296\,784 \\
+\bottomrule
+\end{tabular}
+\caption{Superresolución básica (\texttt{03\_superres\_basico}).}
+\label{tab:sr_basico}
+\end{table}
+
+\begin{itemize}
+  \item Los cuatro modelos mejoran claramente la ampliación bilineal. Desde $14\times14$ el convolucional baja el error de 0.0198 a 0.0023.
+  \item \textbf{El convolucional vuelve a ganar en los dos tamaños:} un 71\,\% menos de error que el denso con $14\times14$ y un 51\,\% menos con $7\times7$. Con $7\times7$ tiene incluso menos parámetros que el denso, así que la ventaja viene de las convoluciones y no del tamaño del modelo. De hecho, el convolucional desde $7\times7$ (0.0055) es mejor que el denso desde $14\times14$ (0.0080).
+  \item Pasar de $14\times14$ a $7\times7$ (4 veces menos píxeles) multiplica el error del convolucional por unas 2.4 (de 0.0023 a 0.0055).
+\end{itemize}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{figuras/sr7_cnn.png}
+\caption{Convolucional, $7\times7 \rightarrow 28\times28$: dígitos nítidos a partir de una entrada en la que cuesta reconocerlos.}
+\label{fig:sr7_cnn}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{figuras/sr7_denso.png}
+\caption{Denso, $7\times7 \rightarrow 28\times28$: más borroso y con algunos dígitos deformados (el 9 y el 5 de las últimas columnas).}
+\label{fig:sr7_denso}
+\end{figure}
+
+\subsection{Nivel avanzado: otras resoluciones de entrada}
+
+Con el mismo modelo convolucional probamos entradas de $4\times4$, $10\times10$ y $21\times21$, y volvimos a entrenar $7\times7$ y $14\times14$ con el mismo código para tener la curva completa. La \emph{mejora} es el cociente entre el MSE bilineal y el del autoencoder, calculado en el notebook con los valores sin redondear.
+
+\begin{table}[H]
+\centering
+\begin{tabular}{lcccr}
+\toprule
+Entrada & MSE bilineal & MSE autoencoder & Mejora & Parámetros \\
+\midrule
+$4\times4$ & 0.0664 & 0.0153 & $4.3\times$ & 144\,321 \\
+$7\times7$ & 0.0452 & 0.0055 & $8.2\times$ & 211\,905 \\
+$10\times10$ & 0.0306 & 0.0032 & $\mathbf{9.6\times}$ & 316\,353 \\
+$14\times14$ & 0.0198 & 0.0023 & $8.8\times$ & 512\,961 \\
+$21\times21$ & 0.0083 & 0.0021 & $4.0\times$ & 1\,014\,721 \\
+\bottomrule
+\end{tabular}
+\caption{Superresolución con distintas entradas y salida $28\times28$ (\texttt{04\_superres\_otras}, parte A).}
+\label{tab:sr_entradas}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.62\textwidth]{figuras/sr_grafica.png}
+\caption{MSE de la ampliación bilineal y del autoencoder según la resolución de entrada.}
+\label{fig:sr_grafica}
+\end{figure}
+
+\begin{itemize}
+  \item El error del autoencoder baja al aumentar la entrada, de 0.0153 con $4\times4$ a 0.0021 con $21\times21$. El salto mayor está entre $4\times4$ y $7\times7$.
+  \item De $14\times14$ a $21\times21$ apenas mejora (0.0023 $\rightarrow$ 0.0021), aunque el modelo pasa de unos 513\,000 a 1\,015\,000 parámetros. Casi todos están en la capa \texttt{Linear(32·n·n → 64)}, que crece con el cuadrado de $n$.
+  \item \textbf{La mejora frente a la bilineal es menor en los extremos} y máxima en el centro. Con $4\times4$ queda tan poca información que ni el autoencoder puede reconstruir bien algunos dígitos (el 5 de la Figura~\ref{fig:sr4} sale deformado). Con $21\times21$ la bilineal ya funciona bien (0.0083) y queda poco margen de mejora.
+\end{itemize}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{figuras/sr4.png}
+\caption{Convolucional, $4\times4 \rightarrow 28\times28$: con solo 16 píxeles de entrada, la mayoría de dígitos se reconocen.}
+\label{fig:sr4}
+\end{figure}
+
+\subsection{Nivel avanzado: otras resoluciones de salida}
+
+Para cambiar el tamaño de salida solo hay que modificar el final del decoder:
+
+\begin{itemize}
+  \item \textbf{$14\times14$:} se amplía solo una vez ($7 \rightarrow 14$) y la última \texttt{ConvTranspose2d} usa \texttt{stride=1}, que mantiene el tamaño y deja un único canal.
+  \item \textbf{$56\times56$:} se añade una ampliación más ($7 \rightarrow 14 \rightarrow 28 \rightarrow 56$).
+\end{itemize}
+
+\begin{lstlisting}
+if n_salida == 14:
+    # Sin ampliar más: stride=1 mantiene 14×14 y deja 1 canal
+    self.convT2 = nn.ConvTranspose2d(16, 1, kernel_size=3, stride=1, padding=1)
+elif n_salida == 28:
+    # Decoder de clase
+    self.convT2 = nn.ConvTranspose2d(16, 1, kernel_size=3, stride=2,
+                                     padding=1, output_padding=1)
+else:
+    # Una ampliación más hasta 56×56: 14×14 → 28×28 → 56×56
+    self.convT2 = nn.ConvTranspose2d(16, 8, kernel_size=3, stride=2,
+                                     padding=1, output_padding=1)
+    self.capas_extra = nn.Sequential(
+        nn.ReLU(),
+        nn.ConvTranspose2d(8, 1, kernel_size=3, stride=2,
+                           padding=1, output_padding=1))
+\end{lstlisting}
+
+El objetivo de entrenamiento es la imagen original llevada al tamaño de salida. Para $56\times56$ es la original \emph{ampliada}, porque MNIST no tiene imágenes reales de ese tamaño.
+
+\begin{table}[H]
+\centering
+\begin{tabular}{lcccc}
+\toprule
+Caso & Factor & MSE bilineal & MSE autoencoder & Mejora \\
+\midrule
+$7 \rightarrow 14$ & $\times 2$ & 0.0180 & 0.0010 & $18.6\times$ \\
+$14 \rightarrow 28$ & $\times 2$ & 0.0198 & 0.0023 & $8.8\times$ \\
+$7 \rightarrow 28$ & $\times 4$ & 0.0452 & 0.0055 & $8.2\times$ \\
+$14 \rightarrow 56$ & $\times 4$ & 0.0108 & 0.0013 & $8.1\times$ \\
+\bottomrule
+\end{tabular}
+\caption{Casos con el mismo factor de ampliación (\texttt{04\_superres\_otras}, parte B).}
+\label{tab:sr_salidas}
+\end{table}
+
+En los dos casos nuevos el autoencoder mejora mucho la bilineal ($18.6\times$ y $8.1\times$). Sin embargo, \textbf{el MSE entre tamaños de salida distintos no se puede comparar directamente}: los objetivos de $14\times14$ y $56\times56$ son versiones redimensionadas de la original, más suaves que la original de $28\times28$, y por eso son más fáciles de imitar. En el caso $14 \rightarrow 56$ el autoencoder genera dígitos nítidos, pero no puede añadir más detalle del que tiene la imagen de $28\times28$ de partida.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{figuras/sr7a14.png}
+\caption{$7\times7 \rightarrow 14\times14$. La primera fila es la original reducida a $14\times14$ (el objetivo).}
+\label{fig:sr7a14}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{figuras/sr14a56.png}
+\caption{$14\times14 \rightarrow 56\times56$. La primera fila es la original ampliada a $56\times56$ (el objetivo).}
+\label{fig:sr14a56}
+\end{figure}
+
+% =====================================================================
+\section{Conclusiones}
+
+\begin{itemize}
+  \item \textbf{El autoencoder convolucional es mejor que el denso en las dos tareas}, incluso con menos parámetros: un 34\,\% menos de error en eliminación de ruido y la mitad de error en superresolución desde $7\times7$. Las convoluciones aprovechan la estructura espacial de la imagen.
+  \item \textbf{Eliminación de ruido:} el error crece con $\sigma$, pero a partir de $\sigma = 0.3$ el autoencoder lo reduce entre 8 y 11 veces respecto a la imagen con ruido. Incluso con $\sigma = 1.0$ recupera la mayoría de los dígitos.
+  \item \textbf{Superresolución:} el autoencoder mejora la ampliación bilineal en todos los casos. Con salida $28\times28$ la mejora es máxima en resoluciones intermedias ($9.6\times$ desde $10\times10$) y menor en los extremos: con $4\times4$ falta información y con $21\times21$ la bilineal ya es buena.
+  \item Aumentar la resolución de entrada reduce el error, pero a partir de $14\times14$ la ganancia es mínima y el coste en parámetros se duplica.
+\end{itemize}
+
+\textbf{Limitaciones.} Las salidas son algo borrosas por el espacio latente de 64 dimensiones y por la pérdida MSE, que favorece promediar. El caso $14\rightarrow56$ no puede generar detalle real que no esté en la imagen de $28\times28$. Además, los resultados en GPU pueden variar ligeramente entre ejecuciones por el no determinismo de cuDNN.
+
+\end{document}
